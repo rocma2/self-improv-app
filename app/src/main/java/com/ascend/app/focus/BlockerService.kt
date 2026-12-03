@@ -47,7 +47,7 @@ class BlockerService : AccessibilityService() {
 
     private fun check() {
         // A new day may have started since the app was last opened: judge it first.
-        if (LockPrefs.read(this).day != LocalDate.now().toString()) runCatching { Repository.refresh() }
+        if (LockPrefs.read(this).day != LocalDate.now().toString()) runCatching { Repository.refreshLocks() }
         val lock = LockPrefs.read(this)
         val used = ScreenTime.minutesOn(this, lock.packages.toList(), LocalDate.now()) ?: 0
         if (lock.screenEnabled) Reminders.maybeWarnBudget(this, used, lock.budgetMin)

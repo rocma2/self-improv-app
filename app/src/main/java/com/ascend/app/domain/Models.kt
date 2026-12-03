@@ -217,6 +217,7 @@ data class AppState(
     val checkIns: List<String> = emptyList(),
     val tpClaims: List<String> = emptyList(),
     val seenManual: Int = 0,
+    val journeyDone: List<String> = emptyList(),
 ) {
     fun skill(s: Skill): SkillState = skills[s] ?: SkillState()
     val mode: Difficulty get() = profile.difficulty
@@ -233,6 +234,7 @@ sealed class GameEvent {
     data class BadgeEarned(val badge: Badge) : GameEvent()
     data class Message(val text: String) : GameEvent()
     data class RankUp(val rank: String) : GameEvent()
+    data class Comeback(val daysAway: Int) : GameEvent()
 }
 
 fun String.toDate(): LocalDate = LocalDate.parse(this)

@@ -16,6 +16,8 @@ object Game {
     const val PENALTY_DONE_XP = 15
     const val GOOD_DAY_RATIO = 0.7
     const val MAX_CATCH_UP_DAYS = 7L
+    /** Days without opening the app after which missed days are forgiven. */
+    const val COMEBACK_DAYS = 3
 
     class Result(val state: AppState, val events: List<GameEvent>)
 
@@ -98,16 +100,23 @@ object Game {
         if (!s.onboarded) return Result(s, events)
         val last = s.lastEvaluated?.let { runCatching { it.toDate() }.getOrNull() } ?: today.minusDays(1)
         var d = maxOf(last.plusDays(1), today.minusDays(MAX_CATCH_UP_DAYS))
+        // Away for a while? Coming back should feel good, not like a punishment: those days are forgiven.
+        val daysAway = java.time.temporal.ChronoUnit.DAYS.between(last, today).toInt() - 1
+        val comeback = daysAway >= COMEBACK_DAYS
         while (d.isBefore(today)) {
-            s = evaluateDay(s, d, today, usageFor, events)
+            s = evaluateDay(s, d, today, usageFor, events, forgive = comeback)
             d = d.plusDays(1)
+        }
+        if (comeback) {
+            s = s.copy(penalties = s.penalties.map { if (!it.done) it.copy(done = true, doneDate = today.iso()) else it })
+            events += GameEvent.Comeback(daysAway)
         }
         if (last.isBefore(today.minusDays(1))) s = s.copy(lastEvaluated = today.minusDays(1).iso())
         s = finish(state, s, today, events)
         return Result(s, events)
     }
 
-    private fun evaluateDay(state: AppState, d: LocalDate, today: LocalDate, usageFor: (LocalDate) -> Int?, events: MutableList<GameEvent>): AppState {
+    private fun evaluateDay(state: AppState, d: LocalDate, today: LocalDate, usageFor: (LocalDate) -> Int?, events: MutableList<GameEvent>, forgive: Boolean = false): AppState {
         var s = state
         val quests = QuestEngine.questsFor(s, d, today)
         var screenKnown = true
@@ -139,7 +148,7 @@ object Game {
                     s = grantXp(s, q.skill, q.baseXp, d, events)
                     done++
                 }
-                q.optional -> s = s.copy(questRecords = s.questRecords + QuestRecord(q.id, q.date, q.skill, QuestStatus.REST))
+                q.optional || forgive -> s = s.copy(questRecords = s.questRecords + QuestRecord(q.id, q.date, q.skill, QuestStatus.REST))
                 else -> {
                     s = s.copy(questRecords = s.questRecords + QuestRecord(q.id, q.date, q.skill, QuestStatus.MISSED))
                     val shields = s.inventory[Item.SHIELD] ?: 0
@@ -222,6 +231,7 @@ object Game {
         s = Rpg.settleGates(s, today, events)
         s = Rpg.settleBosses(s, today, events)
         s = Rpg.keepTrialFair(s)
+        s = Journey.advance(s, events)
         s = Seasons.ensure(s, today)
         s = Seasons.claim(s, today, events)
         for (b in Badges.all) {

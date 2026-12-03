@@ -68,6 +68,14 @@ object Repository {
         set(change(_state.value))
     }
 
+    /**
+     * For background work (reminders, the lock service): refresh today's lock info without judging past
+     * days. Days are only judged when you open the app, so a long break can be forgiven when you come back.
+     */
+    fun refreshLocks() {
+        LockPrefs.write(appContext, _state.value, today())
+    }
+
     /** Judge past days and refresh lock info. Safe to call often. */
     fun refresh() {
         update { s ->

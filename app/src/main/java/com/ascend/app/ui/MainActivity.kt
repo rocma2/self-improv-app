@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Star
@@ -109,8 +110,10 @@ fun AscendApp() {
     var sheet by remember { mutableStateOf<LogTarget?>(null) }
     var levelUp by remember { mutableStateOf<GameEvent.LevelUp?>(null) }
     var rankUp by remember { mutableStateOf<String?>(null) }
+    var comeback by remember { mutableStateOf<Int?>(null) }
     var showRecap by remember { mutableStateOf<YearMonth?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var burst by remember { mutableStateOf(0) }
     var bursting by remember { mutableStateOf(false) }
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
@@ -135,6 +138,7 @@ fun AscendApp() {
                 is GameEvent.NewRecord -> snackbar.showSnackbar("🏅 New record! ${e.title}", duration = SnackbarDuration.Long)
                 is GameEvent.BadgeEarned -> snackbar.showSnackbar("${e.badge.emoji} Badge unlocked: ${e.badge.title}", duration = SnackbarDuration.Long)
                 is GameEvent.RankUp -> rankUp = e.rank
+                is GameEvent.Comeback -> comeback = e.daysAway
                 is GameEvent.Message -> snackbar.showSnackbar(e.text, duration = SnackbarDuration.Short)
             }
         }
@@ -152,14 +156,41 @@ fun AscendApp() {
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) { data -> SystemSnackbar(data.visuals.message) } },
-        bottomBar = { if (!settings) HoloNavBar(tab) { tab = it } },
+        bottomBar = {
+            if (!settings) {
+                // Gold dot on the tab where the next objective happens, like a quest marker.
+                val marked = when (com.ascend.app.domain.Journey.current(state)?.step?.go) {
+                    com.ascend.app.domain.JourneyGo.TRAIN -> Tab.TRAIN
+                    com.ascend.app.domain.JourneyGo.GATES -> Tab.GATES
+                    com.ascend.app.domain.JourneyGo.STATS -> Tab.STATS
+                    else -> null
+                }
+                HoloNavBar(tab, marked) { tab = it }
+            }
+        },
         containerColor = androidx.compose.ui.graphics.Color.Transparent,
         modifier = Modifier.background(AppBackground),
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             if (settings) SettingsScreen(state, onBack = { settings = false })
             else when (tab) {
-                Tab.TODAY -> TodayScreen(state, onLog = { sheet = it }, onSettings = { settings = true }, onFocus = { tab = Tab.FOCUS })
+                Tab.TODAY -> TodayScreen(state, onLog = { sheet = it }, onSettings = { settings = true }, onFocus = { tab = Tab.FOCUS }, onGo = { go ->
+                    val today = Repository.today()
+                    when (go) {
+                        com.ascend.app.domain.JourneyGo.CHECK_IN -> Repository.update { s -> com.ascend.app.domain.Game.act(s, today) { st, ev -> com.ascend.app.domain.Rpg.checkIn(st, today, ev) } }
+                        com.ascend.app.domain.JourneyGo.SLEEP -> sheet = LogTarget.Sleep
+                        com.ascend.app.domain.JourneyGo.RUN -> sheet = LogTarget.Run(com.ascend.app.domain.TrainingPlan.plannedRun(state, today)?.km, com.ascend.app.domain.TrainingPlan.plannedRun(state, today)?.type)
+                        com.ascend.app.domain.JourneyGo.GYM -> sheet = LogTarget.Gym
+                        com.ascend.app.domain.JourneyGo.READ -> sheet = LogTarget.Minutes(Skill.READING, 10)
+                        com.ascend.app.domain.JourneyGo.WEIGHT -> sheet = LogTarget.Weight
+                        com.ascend.app.domain.JourneyGo.TRAIN -> tab = Tab.TRAIN
+                        com.ascend.app.domain.JourneyGo.GATES -> tab = Tab.GATES
+                        com.ascend.app.domain.JourneyGo.STATS -> tab = Tab.STATS
+                        com.ascend.app.domain.JourneyGo.QUESTS -> scope.launch { snackbar.showSnackbar("Your daily quests are right below. Tap one to log it.") }
+                        com.ascend.app.domain.JourneyGo.STATUS -> scope.launch { snackbar.showSnackbar("Tap the gold STAT POINTS button at the top.") }
+                    }
+                    Unit
+                })
                 Tab.TRAIN -> TrainScreen(state, onLog = { sheet = it })
                 Tab.GATES -> GatesScreen(state)
                 Tab.STATS -> StatsScreen(state)
@@ -173,6 +204,8 @@ fun AscendApp() {
     if (bursting) ShardBurst(burst) { bursting = false }
 
     if (state.seenManual < MANUAL_VERSION) ManualDialog { Repository.edit { it.copy(seenManual = MANUAL_VERSION) } }
+
+    comeback?.let { days -> ComebackDialog(days) { comeback = null } }
 
     rankUp?.let { r -> RankUpDialog(r) { rankUp = null } }
     if (rankUp == null) levelUp?.let { lv -> LevelUpDialog(lv) { levelUp = null } }
@@ -245,7 +278,7 @@ private fun RankUpDialog(rank: String, onDismiss: () -> Unit) {
 
 /** Floating pill-shaped nav bar over the glass screens. */
 @Composable
-private fun HoloNavBar(selected: Tab, onSelect: (Tab) -> Unit) {
+private fun HoloNavBar(selected: Tab, marked: Tab?, onSelect: (Tab) -> Unit) {
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
         androidx.compose.foundation.layout.Row(
             Modifier.fillMaxWidth().height(64.dp)
@@ -261,9 +294,30 @@ private fun HoloNavBar(selected: Tab, onSelect: (Tab) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                 ) {
-                    androidx.compose.material3.Icon(t.icon, contentDescription = t.label, tint = if (on) C.cyan else C.muted, modifier = Modifier.size(22.dp))
+                    Box {
+                        androidx.compose.material3.Icon(t.icon, contentDescription = t.label, tint = if (on) C.cyan else C.muted, modifier = Modifier.size(22.dp))
+                        if (t == marked && !on) Box(Modifier.align(Alignment.TopEnd).size(9.dp).background(C.gold, androidx.compose.foundation.shape.CircleShape))
+                    }
                     Text(t.label, fontSize = 12.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, color = if (on) C.cyan else C.muted)
                 }
+            }
+        }
+    }
+}
+
+/** Welcome back after a break: no guilt, the missed days are forgiven, here's the path. */
+@Composable
+private fun ComebackDialog(days: Int, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        AppCard(title = "Notification", border = C.cyan, pulse = true, solid = true) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                SysText("The hunter returns", size = 22.sp, glowColor = C.cyan, align = TextAlign.Center)
+                androidx.compose.foundation.layout.Spacer(Modifier.padding(6.dp))
+                Text("You were away $days days. Those days are forgiven: no HP lost, no penalties, no lock.", textAlign = TextAlign.Center)
+                androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp))
+                Text("Your next objective is waiting at the top of the screen. Just do that one thing today.", color = C.muted, textAlign = TextAlign.Center, fontSize = 14.sp)
+                androidx.compose.foundation.layout.Spacer(Modifier.padding(8.dp))
+                androidx.compose.material3.Button(onClick = onDismiss, shape = RoundedCornerShape(24.dp)) { Text("I'M BACK") }
             }
         }
     }

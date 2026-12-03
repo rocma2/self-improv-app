@@ -157,8 +157,9 @@ class GameTest {
 
     @Test
     fun weeklyChestLostAtThreeMissesInNewLife() {
-        val s = fresh()
-        val st = Game.evaluate(s, start.plusDays(7)) { null }.state
+        // Opening the app every day (no comeback forgiveness) but doing nothing.
+        var st = fresh()
+        for (i in 1..7) st = Game.evaluate(st, start.plusDays(i.toLong())) { null }.state
         val wr = st.weeklyResults.single()
         assertFalse(wr.rewarded)
     }

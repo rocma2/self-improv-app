@@ -86,7 +86,7 @@ object Reminders {
     /** Builds the message for [kind], or null when there is nothing worth saying. */
     fun message(context: Context, kind: Kind): Pair<String, String>? {
         Repository.init(context)
-        Repository.refresh()
+        Repository.refreshLocks()
         val s = Repository.state.value
         if (!s.onboarded) return null
         val today = LocalDate.now()

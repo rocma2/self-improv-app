@@ -218,4 +218,29 @@ class RpgTest {
         val fast = base.copy(weighIns = listOf(WeighIn(start.minusDays(14).toString(), 66.0), WeighIn(start.toString(), 68.0)))
         assertTrue(Nutrition.target(fast, start).kcal < Nutrition.target(slow, start).kcal)
     }
+
+    @Test
+    fun comebackForgivesDaysAway() {
+        val base = fresh().let { it.copy(profile = it.profile.copy(difficulty = Difficulty.NEW_LIFE)) }
+        val away = Game.evaluate(base, start.plusDays(10)) { null }
+        assertTrue(away.events.any { it is GameEvent.Comeback })
+        assertTrue(away.state.skills.values.all { it.hp == 100 })
+        assertTrue(QuestEngine.pendingPenalties(away.state, start.plusDays(10)).isEmpty())
+        val oneDay = Game.evaluate(base, start.plusDays(2)) { null }
+        assertFalse(oneDay.events.any { it is GameEvent.Comeback })
+        assertTrue(oneDay.state.skills.values.any { it.hp < 100 })
+    }
+
+    @Test
+    fun journeyAdvancesOneStepAtATime() {
+        var s = fresh()
+        assertEquals("c1-checkin", Journey.current(s)!!.step.id)
+        val e = mutableListOf<GameEvent>()
+        s = Rpg.checkIn(s, start, e)
+        s = Journey.advance(s, e)
+        assertEquals("c1-sleep", Journey.current(s)!!.step.id)
+        assertEquals(Journey.STEP_GOLD, s.gold - 20)
+        s = Game.logSleep(s, start, start, 8.0).state
+        assertEquals("c1-read", Journey.current(s)!!.step.id)
+    }
 }

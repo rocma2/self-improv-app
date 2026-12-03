@@ -61,23 +61,22 @@ import java.time.LocalDateTime
 import kotlin.math.roundToInt
 
 @Composable
-fun TodayScreen(state: AppState, onLog: (LogTarget) -> Unit, onSettings: () -> Unit, onFocus: () -> Unit) {
+fun TodayScreen(state: AppState, onLog: (LogTarget) -> Unit, onSettings: () -> Unit, onFocus: () -> Unit, onGo: (com.ascend.app.domain.JourneyGo) -> Unit) {
     val today = Repository.today()
     val quests = QuestEngine.questsFor(state, today)
     val penalties = QuestEngine.pendingPenalties(state, today)
     val doneCount = quests.count { QuestEngine.record(state, it)?.status == QuestStatus.DONE }
+    val objective = com.ascend.app.domain.Journey.current(state)
+    var more by remember { mutableStateOf(false) }
 
     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { StatusWindow(state, onSettings) }
 
-        if (!com.ascend.app.domain.Rpg.checkedInToday(state, today)) item {
-            CheckInCard(state) { Repository.update { s -> Game.act(s, today) { st, ev -> com.ascend.app.domain.Rpg.checkIn(st, today, ev) } } }
-        }
+        // The main path: one clear thing to do next.
+        item { ObjectiveCard(state, objective, onGo) }
 
-        if (TrainingPlan.isWinter(state, today)) item {
-            AppCard(border = C.cyan, title = "Winter arc") {
-                Text("All XP ×1.2 until March. Treadmill and indoor bike count for runs. Showing up is the whole game right now.", fontSize = 14.sp, color = C.muted)
-            }
+        if (!com.ascend.app.domain.Rpg.checkedInToday(state, today) && objective?.step?.go != com.ascend.app.domain.JourneyGo.CHECK_IN) item {
+            CheckInCard(state) { Repository.update { s -> Game.act(s, today) { st, ev -> com.ascend.app.domain.Rpg.checkIn(st, today, ev) } } }
         }
 
         if (penalties.isNotEmpty()) {
@@ -116,19 +115,67 @@ fun TodayScreen(state: AppState, onLog: (LogTarget) -> Unit, onSettings: () -> U
             }
         }
 
-        item { QuickLog(onLog, onFood = { Repository.update { Game.logFood(it, today, today) } }) }
-
-        item { WeeklyChest(state) }
-
+        // Everything else waits behind one button, so the screen stays a clear path.
         item {
-            if (today.toString() !in state.restDays) {
-                if (Game.canTakeRestDay(state, today)) {
-                    OutlinedButton(onClick = { Repository.edit { Game.takeRestDay(it, today) } }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp * 2)) {
-                        Text("Sick or wrecked? Use this week's recovery day")
-                    }
-                } else Text("Recovery day already used this week.", color = C.muted, fontSize = 12.sp)
+            TextButton(onClick = { more = !more }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (more) "▲ Less" else "▼ More: quick log, weekly chest, recovery day", color = C.muted)
             }
         }
+        if (more) {
+            item { QuickLog(onLog, onFood = { Repository.update { Game.logFood(it, today, today) } }) }
+            item { WeeklyChest(state) }
+            if (TrainingPlan.isWinter(state, today)) item {
+                AppCard(border = C.cyan, title = "Winter arc") {
+                    Text("All XP ×1.2 until March. Treadmill and indoor bike count for runs. Showing up is the whole game right now.", fontSize = 14.sp, color = C.muted)
+                }
+            }
+            item {
+                if (today.toString() !in state.restDays) {
+                    if (Game.canTakeRestDay(state, today)) {
+                        OutlinedButton(onClick = { Repository.edit { Game.takeRestDay(it, today) } }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                            Text("Sick or wrecked? Use this week's recovery day")
+                        }
+                    } else Text("Recovery day already used this week.", color = C.muted, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+/** The main quest marker: chapter, step dots, one objective, one GO button. */
+@Composable
+private fun ObjectiveCard(state: AppState, pos: com.ascend.app.domain.JourneyPos?, onGo: (com.ascend.app.domain.JourneyGo) -> Unit) {
+    if (pos == null) {
+        val boss = com.ascend.app.domain.Rpg.bosses(state).firstOrNull { !it.defeated && !it.locked }
+        AppCard(title = "Main path complete", border = C.gold) {
+            Text("Every chapter cleared. Your next target is a boss:", color = C.muted, fontSize = 14.sp)
+            boss?.let { SysText(it.name, size = 18.sp, glowColor = C.hp); Text(it.goal, color = C.muted) }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = { onGo(com.ascend.app.domain.JourneyGo.GATES) }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(26.dp)) { Text("FACE THE BOSS") }
+        }
+        return
+    }
+    AppCard(title = "Chapter ${pos.chapter.number} · ${pos.chapter.name}", border = C.gold, pulse = true) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            pos.chapter.steps.forEachIndexed { i, _ ->
+                Box(
+                    Modifier.weight(1f).height(6.dp).clip(RoundedCornerShape(3.dp))
+                        .background(when { i < pos.doneInChapter -> C.green; i == pos.doneInChapter -> C.gold; else -> C.track }),
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Text("NEXT OBJECTIVE", fontSize = 12.sp, color = C.gold, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
+        SysText(pos.step.title, size = 20.sp, glowColor = C.gold)
+        Spacer(Modifier.height(4.dp))
+        Text(pos.step.hint, color = C.muted, fontSize = 14.sp)
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = { onGo(pos.step.go) }, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = C.gold),
+        ) { Text("GO  ▶", color = C.bg, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
+        Text("+${com.ascend.app.domain.Journey.STEP_GOLD} gold · ${pos.chapter.steps.size - pos.doneInChapter} left in this chapter",
+            fontSize = 12.sp, color = C.muted, modifier = Modifier.padding(top = 6.dp))
     }
 }
 
